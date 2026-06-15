@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Activity Dashboard</title>
+  <link rel="stylesheet" href="/audit-dashboard.css">
+  <style>
+    body { margin: 0; padding: 8px; background: var(--atl-bg, #0d1117); color: var(--atl-text, #e6edf3); font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; }
+  </style>
+</head>
+<body>
+  <div id="audit-root"></div>
+  <script type="module">
+    import { AuditDashboard } from '/audit-dashboard.js';
+    import { html, render } from 'https://esm.sh/htm@3/preact/standalone?bundle';
+    const params = new URLSearchParams(location.search);
+    const mode = params.get('mode') || 'portal';
+    const workspaceId = params.get('workspaceId') || '';
+    render(html`<${AuditDashboard} mode=${mode} workspaceId=${workspaceId} />`, document.getElementById('audit-root'));
+  </script>
+</body>
+</html>

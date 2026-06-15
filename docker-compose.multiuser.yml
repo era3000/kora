@@ -1,0 +1,197 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: kora
+      POSTGRES_USER: kora
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-changeme}
+    volumes:
+      - pg-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U kora"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 10s
+    networks:
+      - kora
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
+    networks:
+      - kora
+
+  nginx:
+    image: nginx:1-alpine
+    restart: unless-stopped
+    ports:
+      - "${HTTP_PORT:-80}:80"
+      - "${HTTPS_PORT:-443}:443"
+    volumes:
+      - ./nginx.conf:/etc/nginx/nginx.conf:ro
+      - ${SSL_CERT_DIR:-./certs}:/etc/nginx/certs:ro
+    depends_on:
+      - web
+    networks:
+      - kora
+
+  web:
+    build: .
+    command: ["web"]
+    restart: unless-stopped
+    deploy:
+      replicas: ${WEB_REPLICAS:-1}
+    expose:
+      - "3120"
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+      mcp: { condition: service_started }
+    environment:
+      DATABASE_URL: postgres://kora:${POSTGRES_PASSWORD:-changeme}@postgres:5432/kora
+      REDIS_URL: redis://redis:6379
+      KORA_STORAGE_PATH: /data
+      NODE_ENV: production
+      KORA_BASE_URL: ${KORA_BASE_URL:-https://localhost}
+      MCP_SERVICE_URL: http://mcp:3130
+    volumes:
+      - app-data:/data
+    networks:
+      - kora
+
+  mcp:
+    build:
+      context: .
+      dockerfile: Dockerfile.mcp
+    command: ["mcp-service"]
+    restart: unless-stopped
+    depends_on:
+      redis: { condition: service_healthy }
+    environment:
+      REDIS_URL: redis://redis:6379
+      KORA_STORAGE_PATH: /data
+      NODE_ENV: production
+    expose:
+      - "3130"
+    volumes:
+      - app-data:/data
+    networks:
+      - kora
+
+  agent-sandbox:
+    build:
+      context: sandbox/docker/
+    image: kora-sandbox:latest
+
+  worker:
+    build:
+      context: .
+      dockerfile: Dockerfile.worker
+    command: ["worker"]
+    restart: unless-stopped
+    deploy:
+      replicas: ${WORKER_REPLICAS:-2}
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+      mcp: { condition: service_started }
+    environment:
+      DATABASE_URL: postgres://kora:${POSTGRES_PASSWORD:-changeme}@postgres:5432/kora
+      REDIS_URL: redis://redis:6379
+      KORA_STORAGE_PATH: /data
+      NODE_ENV: production
+      KORA_BASE_URL: ${KORA_BASE_URL:-https://localhost}
+      SANDBOX_DOCKER_VOLUME: ${COMPOSE_PROJECT_NAME:-bender}_app-data
+      CLOAKBROWSER_ISOLATION: container
+      CLOAKBROWSER_NETWORK: ${COMPOSE_PROJECT_NAME:-bender}_kora
+      CLOAKBROWSER_IMAGE: ${CLOAKBROWSER_IMAGE:-cloakhq/cloakbrowser:latest}
+      MCP_SERVICE_URL: http://mcp:3130
+    volumes:
+      - app-data:/data
+      - /var/run/docker.sock:/var/run/docker.sock
+    networks:
+      - kora
+
+  telegram:
+    build: .
+    command: ["channel", "telegram"]
+    restart: unless-stopped
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+      mcp: { condition: service_started }
+    environment:
+      DATABASE_URL: postgres://kora:${POSTGRES_PASSWORD:-changeme}@postgres:5432/kora
+      REDIS_URL: redis://redis:6379
+      KORA_STORAGE_PATH: /data
+      NODE_ENV: production
+      MCP_SERVICE_URL: http://mcp:3130
+    volumes:
+      - app-data:/data
+    networks:
+      - kora
+
+  scheduler:
+    build: .
+    command: ["scheduler"]
+    restart: unless-stopped
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    environment:
+      DATABASE_URL: postgres://kora:${POSTGRES_PASSWORD:-changeme}@postgres:5432/kora
+      REDIS_URL: redis://redis:6379
+      KORA_STORAGE_PATH: /data
+      NODE_ENV: production
+    volumes:
+      - app-data:/data
+    networks:
+      - kora
+
+  email:
+    build: .
+    command: ["channel", "email"]
+    restart: unless-stopped
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    environment:
+      DATABASE_URL: postgres://kora:${POSTGRES_PASSWORD:-changeme}@postgres:5432/kora
+      REDIS_URL: redis://redis:6379
+      KORA_STORAGE_PATH: /data
+      NODE_ENV: production
+    volumes:
+      - app-data:/data
+    networks:
+      - kora
+
+  mail-indexer:
+    build: .
+    command: ["mail-indexer"]
+    restart: unless-stopped
+    depends_on:
+      postgres: { condition: service_healthy }
+    environment:
+      DATABASE_URL: postgres://kora:${POSTGRES_PASSWORD:-changeme}@postgres:5432/kora
+      KORA_STORAGE_PATH: /data
+      NODE_ENV: production
+    volumes:
+      - app-data:/data
+    networks:
+      - kora
+
+networks:
+  kora:
+    driver: bridge
+
+volumes:
+  pg-data:
+  app-data:
